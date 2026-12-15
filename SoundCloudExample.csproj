@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
+
+  <!--
+    SoundCloud Example - MSCLoader add-on mod for BetterRadio (Unity 5.0, .NET 3.5).
+    Adds a SoundCloud station (90-92 MHz) using the public BetterRadio station API.
+
+    Configure game paths in Directory.Build.props (copy Directory.Build.props.example)
+    or pass /p:GameManagedDir=..., /p:GameModsDir=..., /p:BetterRadioDll=... .
+  -->
+
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <ProjectGuid>{EAFADC1D-394C-2A88-02F1-E7FE76134E25}</ProjectGuid>
+    <OutputType>Library</OutputType>
+    <AppDesignerFolder>Properties</AppDesignerFolder>
+    <RootNamespace>SoundCloudExample</RootNamespace>
+    <AssemblyName>SoundCloudExample</AssemblyName>
+    <FileAlignment>512</FileAlignment>
+    <TargetFrameworkVersion>v3.5</TargetFrameworkVersion>
+    <TargetFrameworkProfile>Unity Full v3.5</TargetFrameworkProfile>
+    <FrameworkPathOverride Condition="'$(FrameworkPathOverride)' == '' And Exists('$(UserProfile)/.nuget/packages/microsoft.netframework.referenceassemblies.net35/1.0.3/build/.NETFramework/v3.5/mscorlib.dll')">$(UserProfile)/.nuget/packages/microsoft.netframework.referenceassemblies.net35/1.0.3/build/.NETFramework/v3.5</FrameworkPathOverride>
+    <FrameworkPathOverride Condition="'$(FrameworkPathOverride)' == '' And Exists('$(HOME)/.nuget/packages/microsoft.netframework.referenceassemblies.net35/1.0.3/build/.NETFramework/v3.5/mscorlib.dll')">$(HOME)/.nuget/packages/microsoft.netframework.referenceassemblies.net35/1.0.3/build/.NETFramework/v3.5</FrameworkPathOverride>
+    <_FindDependencies>false</_FindDependencies>
+    <LangVersion>13</LangVersion>
+    <Deterministic>true</Deterministic>
+
+    <GameManagedDir Condition="'$(GameManagedDir)' == ''">$(MWC_MANAGED_DIR)</GameManagedDir>
+    <GameModsDir Condition="'$(GameModsDir)' == ''">$(MWC_MODS_DIR)</GameModsDir>
+    <BetterRadioDll Condition="'$(BetterRadioDll)' == '' And '$(GameModsDir)' != ''">$(GameModsDir)\BetterRadio.dll</BetterRadioDll>
+    <MWCMODSFOLDER Condition="'$(MWCMODSFOLDER)' == ''">$(GameModsDir)</MWCMODSFOLDER>
+  </PropertyGroup>
+
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <OutputPath>bin\Debug\</OutputPath>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
+    <DebugType>none</DebugType>
+    <Optimize>true</Optimize>
+    <OutputPath>bin\Release\</OutputPath>
+    <DefineConstants>TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="UnityEngine">
+      <HintPath>$(GameManagedDir)\UnityEngine.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="MSCLoader">
+      <HintPath>$(GameManagedDir)\MSCLoader.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="BetterRadio">
+      <HintPath>$(BetterRadioDll)</HintPath>
+      <Private>False</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="SoundCloudExample.cs" />
+    <Compile Include="SoundCloudAuth.cs" />
+    <Compile Include="SoundCloudStation.cs" />
+    <Compile Include="Properties\AssemblyInfo.cs" />
+  </ItemGroup>
+
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+
+  <Target Name="CopyToMods"
+          AfterTargets="Build"
+          Condition="'$(Configuration)' == 'Release' And '$(MWCMODSFOLDER)' != '' And '$(MWCMODSFOLDER)' != 'NONE' And Exists('$(MWCMODSFOLDER)')">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(MWCMODSFOLDER)" />
+    <Message Importance="high" Text="[SoundCloudExample] Copied $(TargetFileName) to $(MWCMODSFOLDER)" />
+  </Target>
+</Project>

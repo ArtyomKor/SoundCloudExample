@@ -1,0 +1,17 @@
+# IDE / build outputs
+.vs/
+.idea/
+bin/
+obj/
+out/
+*.user
+*.suo
+*.pdb
+*.mdb
+*.zip
+*.log
+Thumbs.db
+.DS_Store
+
+# Local machine configuration (see Directory.Build.props.example)
+Directory.Build.props

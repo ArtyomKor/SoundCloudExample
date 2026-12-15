@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup>
+    <GameManagedDir>C:\PATH\TO\My Winter Car\mywintercar_Data\Managed</GameManagedDir>
+    <GameModsDir>C:\PATH\TO\My Winter Car\Mods</GameModsDir>
+    <BetterRadioDll>$(GameModsDir)\BetterRadio.dll</BetterRadioDll>
+    <!-- Set to the Mods folder to auto-copy the built DLL, or NONE to disable. -->
+    <MWCMODSFOLDER>$(GameModsDir)</MWCMODSFOLDER>
+  </PropertyGroup>
+</Project>
