@@ -550,9 +550,11 @@ namespace SoundCloudExample
         public const string DefaultClientId = "YOUR_SOUNDCLOUD_CLIENT_ID";
         public const string DefaultClientSecret = "YOUR_SOUNDCLOUD_CLIENT_SECRET";
         public const string DefaultRedirectUri = "http://127.0.0.1:8765/callback";
-        // Optional: public track/playlist URL used as seed. Empty = personal stream + related.
+        // Optional: public track/playlist URL. Non-empty = bounded looping playlist
+        // cached in RAM by BetterRadio; empty = personal stream + related tracks.
         public const string DefaultPlaylistUrl = "";
         public const int DefaultSeedTracks = 10;
+        // Legacy value kept for compatibility (TrackListStation refills on demand).
         public const int DefaultMaxTracks = 25;
 
         public string ClientId = DefaultClientId;

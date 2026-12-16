@@ -13,7 +13,7 @@ namespace SoundCloudExample
         public override string ID => "SoundCloudExample"; // Your (unique) mod ID
         public override string Name => "SoundCloud Example"; // Your mod name
         public override string Author => "ArtyomK"; // Name of the Author (your name)
-        public override string Version => "1.0.0"; // Version
+        public override string Version => "1.1.0"; // Version
         public override string Description =>
             ExampleText.Get(
                 "Adds a SoundCloud station (90–92 MHz) via the BetterRadio API",

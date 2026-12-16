@@ -6,10 +6,9 @@ A complete third-party MSCLoader mod example that adds the **SoundCloud** statio
 
 Features:
 - **OAuth 2.1 Authorization Code + PKCE** sign-in to SoundCloud, automatic rotation of single-use refresh tokens, and on-disk token storage.
-- **Recommendation system**:
-  - when `PlaylistUrl` is set — takes up to `SeedTracks` tracks from the playlist/track;
-  - when `PlaylistUrl` is empty — uses the signed-in account's personal `/stream` feed (falling back to public SoundCloud charts);
-  - then fills the queue up to `MaxTracks` with related tracks via `/tracks/{id}/related` (BFS, shuffling, `HashSet` deduplication).
+- **Built on `TrackListStation`**: the station only returns batches of up to 5 tracks; BetterRadio handles the URL queue, prefetching, skipping and refilling.
+  - When `PlaylistUrl` is set — the whole playlist/track is returned as a bounded playlist (`IsPlaylist` / `PlaylistComplete`): BetterRadio caches all tracks in RAM, shuffles and loops them without re-downloading.
+  - When `PlaylistUrl` is empty — uses the signed-in account's personal `/stream` feed (falling back to public SoundCloud charts), then expands with related tracks via `/tracks/{id}/related` (BFS, shuffling, `HashSet` deduplication) when the engine asks for more tracks.
 - **All HTTP goes through `BetterRadio.Api.Http`**:
   - API requests, OAuth exchange, refresh, SoundCloud API v2 and the local OAuth callback listener (`Http.WaitCallback`) are all handled by BetterRadio;
   - TLS support depends on the OS (up to TLS 1.3).
@@ -18,7 +17,7 @@ Features:
 
 ## Requirements
 
-- Installed **BetterRadio** (`BetterRadio.dll` in the `Mods` folder) with `BetterRadio.Api.Json`, `BetterRadio.Api.Http` and per-frame ticking for all registered stations.
+- Installed **BetterRadio** 2.0.4+ (`BetterRadio.dll` in the `Mods` folder) with `TrackListStation`, `BetterRadio.Api.Json`, `BetterRadio.Api.Http` and per-frame ticking for all registered stations.
 - MSCLoader 1.4.2, My Summer Car / My Winter Car.
 - For building: Visual Studio / MSBuild and .NET Framework 3.5; game paths are configured in `Directory.Build.props` (copy `Directory.Build.props.example`).
 
@@ -48,10 +47,11 @@ Tokens are stored in `%USERPROFILE%\AppData\LocalLow\Amistech\<Game>\BetterRadio
   - `SoundCloudAuthManager` — PKCE (`S256`), `Application.OpenURL`, `Http.WaitCallback` for the callback, code exchange and refresh through `Http.PostForm`, status text for the UI;
   - `SoundCloudApi` — wrapper over `BetterRadio.Api.Http`.
 - `SoundCloudStation.cs`:
-  - `RadioStation`: id `soundcloud`, 90–92 MHz, `SNDCLD`, order 30;
-  - background thread: obtains a token, resolves the playlist or personal feed/charts, resolves progressive transcodings and stream URLs, adds tracks to BetterRadio's URL queue (`StartUrlQueue` + `EnqueueTrack`);
-  - recommendations: BFS over `/tracks/{id}/related` with shuffling and deduplication;
-  - `Tick()` is called by BetterRadio for all stations on the main thread — updates the settings status and reports errors.
+  - `TrackListStation`: id `soundcloud`, 90–92 MHz, `SNDCLD`, order 30;
+  - `FetchTracks(maxTracks)` runs on a BetterRadio background thread: obtains a token, resolves the playlist or personal feed/charts, resolves progressive transcodings and stream URLs, and returns up to 5 tracks per batch;
+  - bounded playlist mode (`PlaylistUrl` set) returns `IsPlaylist = true` and `PlaylistComplete = true` on the last batch, so BetterRadio caches, shuffles and loops it;
+  - stream mode expands recommendations with BFS over `/tracks/{id}/related` whenever the engine requests more tracks;
+  - `Tick()` is called by BetterRadio for all stations on the main thread — updates the settings status.
 
 ## Build
 
@@ -62,7 +62,7 @@ Tokens are stored in `%USERPROFILE%\AppData\LocalLow\Amistech\<Game>\BetterRadio
    <BetterRadioDll>$(GameModsDir)\BetterRadio.dll</BetterRadioDll>
    ```
    The paths can also be passed via `/p:GameManagedDir=...`, `/p:GameModsDir=...`, `/p:BetterRadioDll=...`.
-2. Install `BetterRadio.dll` (version 2.0.0+) into the game's `Mods` folder.
+2. Install `BetterRadio.dll` (version 2.0.4+) into the game's `Mods` folder.
 3. Build:
    ```powershell
    msbuild SoundCloudExample.csproj /p:Configuration=Release

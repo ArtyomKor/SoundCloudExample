@@ -17,17 +17,30 @@ namespace SoundCloudExample
     ///   BetterRadio's native Rust HTTP functions (BetterRadio.Api.Http);
     /// - all audio is played through BetterRadio's built-in URL queue.
     /// </summary>
-    internal sealed class SoundCloudStation : RadioStation
+    internal sealed class SoundCloudStation : TrackListStation
     {
+        private sealed class Session
+        {
+            public int Generation;
+            public bool PlaylistMode;
+            public bool Initialized;
+            public List<Dictionary<string, object>> PlaylistTracks;
+            public int PlaylistCursor;
+            public int ResolvedCount;
+            public HashSet<string> Seen = new HashSet<string>();
+            public Queue<Dictionary<string, object>> Candidates = new Queue<Dictionary<string, object>>();
+            public Queue<string> Frontier = new Queue<string>();
+            public HashSet<string> Expanded = new HashSet<string>();
+            public Random Random = new Random();
+        }
+
         private readonly StationDescriptor _descriptor;
         private readonly SoundCloudAuthManager _auth = new SoundCloudAuthManager();
         private readonly object _stateLock = new object();
         private bool _running;
         private int _generation;
-        private string _pendingError;
-        private bool _hasPendingError;
+        private Session _session;
         private string _lastStatusText;
-        private string _lastErrorLogged = "";
 
         internal event Action<string> StatusChanged;
 
@@ -80,7 +93,7 @@ namespace SoundCloudExample
             return _auth.HasStoredSession ? StationAvailability.Available : StationAvailability.Unavailable;
         }
 
-        public override bool Start(StationContext context)
+        protected override bool OnStart(StationContext context)
         {
             SoundCloudConfig config = _auth.CurrentConfig;
             if (config == null || !config.IsConfigured)
@@ -101,72 +114,35 @@ namespace SoundCloudExample
                 context.LogError(message);
                 return false;
             }
-            if (!context.Audio.StartUrlQueue())
-            {
-                string message = ExampleText.Get(
-                    "Failed to start the URL audio backend.",
-                    "Не удалось запустить URL-аудиобэкенд.");
-                context.ReportError(message);
-                context.LogError(message);
-                return false;
-            }
 
-            int generation;
             lock (_stateLock)
             {
                 _running = true;
                 _generation++;
-                generation = _generation;
-                _pendingError = null;
-                _hasPendingError = false;
+                _session = new Session
+                {
+                    Generation = _generation,
+                    PlaylistMode = !string.IsNullOrEmpty(config.PlaylistUrl)
+                };
             }
 
             context.SetStatus("buffering", "", "");
-
-            var worker = new Thread(() => ResolveWorker(context, config, generation));
-            worker.IsBackground = true;
-            worker.Name = "SoundCloudExample";
-            worker.Start();
             return true;
         }
 
-        public override void Stop()
+        protected override void OnStop()
         {
             lock (_stateLock)
             {
                 _running = false;
                 _generation++;
-                _pendingError = null;
-                _hasPendingError = false;
+                _session = null;
             }
-            if (Context != null) Context.Audio.Stop();
         }
 
         public override void Tick()
         {
-            string error = null;
-            lock (_stateLock)
-            {
-                if (_hasPendingError)
-                {
-                    error = _pendingError;
-                    _hasPendingError = false;
-                    _pendingError = null;
-                }
-            }
-            StationContext context = Context;
-            if (context != null)
-            {
-                if (error != null)
-                {
-                    context.ReportError(error);
-                    context.LogError(error);
-                }
-            }
-            else if (error != null)
-            {
-                ModConsoleError(error);
-            }
+            base.Tick();
 
             // Tick is called for all registered stations on the main thread.
             string status = _auth.GetStatusText();
@@ -181,13 +157,6 @@ namespace SoundCloudExample
             }
         }
 
-        private void ModConsoleError(string message)
-        {
-            if (message == _lastErrorLogged) return;
-            _lastErrorLogged = message;
-            try { MSCLoader.ModConsole.Error("[BetterRadio][soundcloud] " + message); } catch { }
-        }
-
         private bool IsCancelled(int generation)
         {
             lock (_stateLock)
@@ -196,103 +165,185 @@ namespace SoundCloudExample
             }
         }
 
-        private void QueueError(int generation, string message)
+        private static TrackBatch ErrorBatch(string message)
         {
-            lock (_stateLock)
-            {
-                if (!_running || generation != _generation) return;
-                _pendingError = message;
-                _hasPendingError = true;
-            }
+            var batch = new TrackBatch();
+            batch.Error = message ?? "";
+            return batch;
         }
 
-        private void ResolveWorker(StationContext context, SoundCloudConfig config, int generation)
+        public override TrackBatch FetchTracks(int maxTracks)
         {
+            SoundCloudConfig config = _auth.CurrentConfig;
+            if (config == null || !config.IsConfigured)
+            {
+                return ErrorBatch(ExampleText.Get(
+                    "SoundCloud is not configured: set ClientId and ClientSecret in SoundCloudConfig.",
+                    "SoundCloud не настроен: укажите ClientId и ClientSecret в SoundCloudConfig."));
+            }
+
+            Session session;
+            lock (_stateLock)
+            {
+                session = _session;
+            }
+            if (session == null)
+            {
+                return ErrorBatch(ExampleText.Get(
+                    "SoundCloud: not signed in.",
+                    "SoundCloud: вход не выполнен."));
+            }
+            int generation = session.Generation;
+
             try
             {
                 string tokenError;
                 string token = _auth.EnsureValidAccessToken(out tokenError);
-                if (IsCancelled(generation)) return;
+                if (IsCancelled(generation)) return new TrackBatch();
                 if (string.IsNullOrEmpty(token))
                 {
-                    QueueError(generation, tokenError ?? ExampleText.Get(
+                    return ErrorBatch(tokenError ?? ExampleText.Get(
                         "SoundCloud: not signed in.",
                         "SoundCloud: вход не выполнен."));
-                    return;
                 }
 
-                var seen = new HashSet<string>();
-                var frontier = new Queue<string>();
-                int queued = 0;
-                var random = new Random();
-                int seedWanted = Math.Max(1, config.SeedTracks);
-                int target = Math.Max(1, config.MaxTracks);
-
-                List<Dictionary<string, object>> seeds = !string.IsNullOrEmpty(config.PlaylistUrl)
-                    ? ResolvePlaylist(config, token, generation)
-                    : FetchPersonalizedSeeds(config, token, generation);
-                if (IsCancelled(generation)) return;
-                if (seeds == null || seeds.Count == 0)
-                {
-                    QueueError(generation, ExampleText.Get(
-                        "SoundCloud: no seed tracks found. Check the configured playlist or your account/stream.",
-                        "SoundCloud: не найдено стартовых треков. Проверьте плейлист или аккаунт/ленту."));
-                    return;
-                }
-
-                for (int i = 0; i < seeds.Count && queued < seedWanted && queued < target; i++)
-                {
-                    if (IsCancelled(generation)) return;
-                    string id = TryEnqueueTrack(context, seeds[i], config, token, generation, seen);
-                    if (!string.IsNullOrEmpty(id))
-                    {
-                        queued++;
-                        if (frontier.Count < 200) frontier.Enqueue(id);
-                    }
-                }
-
-                // Recommendation system: breadth-first expansion over related tracks.
-                var expanded = new HashSet<string>();
-                int attempts = 0;
-                int maxAttempts = Math.Max(4, target);
-                while (queued < target && frontier.Count > 0 && attempts < maxAttempts)
-                {
-                    if (IsCancelled(generation)) return;
-                    string parentId = frontier.Dequeue();
-                    if (!expanded.Add(parentId)) continue;
-                    attempts++;
-                    List<Dictionary<string, object>> related = FetchRelated(parentId, config, token, generation);
-                    if (IsCancelled(generation)) return;
-                    if (related == null || related.Count == 0) continue;
-                    Shuffle(related, random);
-                    for (int i = 0; i < related.Count && queued < target; i++)
-                    {
-                        if (IsCancelled(generation)) return;
-                        string id = TryEnqueueTrack(context, related[i], config, token, generation, seen);
-                        if (!string.IsNullOrEmpty(id))
-                        {
-                            queued++;
-                            if (frontier.Count < 200) frontier.Enqueue(id);
-                        }
-                    }
-                }
-
-                if (queued == 0)
-                {
-                    QueueError(generation, ExampleText.Get(
-                        "SoundCloud: no playable progressive streams found.",
-                        "SoundCloud: не найдено воспроизводимых progressive-потоков."));
-                }
+                return session.PlaylistMode
+                    ? FetchPlaylistBatch(session, config, token, maxTracks)
+                    : FetchInfiniteBatch(session, config, token, maxTracks);
             }
             catch (Exception ex)
             {
-                if (!IsCancelled(generation))
+                return ErrorBatch(ExampleText.Get(
+                    "SoundCloud error: " + ex.Message,
+                    "Ошибка SoundCloud: " + ex.Message));
+            }
+        }
+
+        private TrackBatch FetchPlaylistBatch(
+            Session session,
+            SoundCloudConfig config,
+            string token,
+            int maxTracks)
+        {
+            int generation = session.Generation;
+            if (!session.Initialized)
+            {
+                List<Dictionary<string, object>> playlist = ResolvePlaylist(config, token, generation);
+                if (IsCancelled(generation)) return new TrackBatch();
+                if (playlist == null || playlist.Count == 0)
                 {
-                    QueueError(generation, ExampleText.Get(
-                        "SoundCloud error: " + ex.Message,
-                        "Ошибка SoundCloud: " + ex.Message));
+                    return ErrorBatch(ExampleText.Get(
+                        "SoundCloud: no seed tracks found. Check the configured playlist.",
+                        "SoundCloud: не найдено стартовых треков. Проверьте плейлист."));
+                }
+                session.PlaylistTracks = playlist;
+                session.PlaylistCursor = 0;
+                session.Initialized = true;
+            }
+
+            int limit = Math.Max(1, Math.Min(maxTracks, TrackListStation.BatchSize));
+            var batch = new TrackBatch();
+            batch.IsPlaylist = true;
+            batch.Shuffle = true;
+
+            while (batch.Tracks.Count < limit && session.PlaylistCursor < session.PlaylistTracks.Count)
+            {
+                if (IsCancelled(generation)) return new TrackBatch();
+                Dictionary<string, object> raw = session.PlaylistTracks[session.PlaylistCursor++];
+                StationTrack track = TryResolveTrack(raw, config, token, generation, session.Seen);
+                if (track != null)
+                {
+                    batch.Add(track);
+                    session.ResolvedCount++;
                 }
             }
+            batch.PlaylistComplete = session.PlaylistCursor >= session.PlaylistTracks.Count;
+
+            if (batch.Tracks.Count == 0 && session.ResolvedCount == 0)
+            {
+                session.Initialized = false;
+                return ErrorBatch(ExampleText.Get(
+                    "SoundCloud: no playable progressive streams found in the playlist.",
+                    "SoundCloud: в плейлисте не найдено воспроизводимых progressive-потоков."));
+            }
+            return batch;
+        }
+
+        private TrackBatch FetchInfiniteBatch(
+            Session session,
+            SoundCloudConfig config,
+            string token,
+            int maxTracks)
+        {
+            int generation = session.Generation;
+            if (!session.Initialized)
+            {
+                List<Dictionary<string, object>> seeds = FetchPersonalizedSeeds(config, token, generation);
+                if (IsCancelled(generation)) return new TrackBatch();
+                if (seeds == null || seeds.Count == 0)
+                {
+                    return ErrorBatch(ExampleText.Get(
+                        "SoundCloud: no seed tracks found. Check your account/stream.",
+                        "SoundCloud: не найдено стартовых треков. Проверьте аккаунт/ленту."));
+                }
+                int seedWanted = Math.Max(1, config.SeedTracks);
+                for (int i = 0; i < seeds.Count && i < seedWanted; i++)
+                    session.Candidates.Enqueue(seeds[i]);
+                session.Initialized = true;
+            }
+
+            int limit = Math.Max(1, Math.Min(maxTracks, TrackListStation.BatchSize));
+            var batch = new TrackBatch();
+            int expansions = 0;
+            while (batch.Tracks.Count < limit)
+            {
+                if (IsCancelled(generation)) return new TrackBatch();
+
+                while (batch.Tracks.Count < limit && session.Candidates.Count > 0)
+                {
+                    Dictionary<string, object> raw = session.Candidates.Dequeue();
+                    StationTrack track = TryResolveTrack(raw, config, token, generation, session.Seen);
+                    if (track == null) continue;
+                    batch.Add(track);
+                    session.ResolvedCount++;
+                    if (session.Frontier.Count < 200)
+                        session.Frontier.Enqueue(track.Id);
+                }
+                if (batch.Tracks.Count >= limit) break;
+
+                if (session.Frontier.Count == 0)
+                {
+                    // Re-expand previously seen tracks to discover more recommendations.
+                    if (session.Seen.Count == 0) break;
+                    session.Expanded.Clear();
+                    foreach (string id in session.Seen)
+                    {
+                        if (session.Frontier.Count >= 200) break;
+                        session.Frontier.Enqueue(id);
+                    }
+                    if (session.Frontier.Count == 0) break;
+                }
+
+                if (expansions >= 4) break;
+                expansions++;
+                string parentId = session.Frontier.Dequeue();
+                if (!session.Expanded.Add(parentId)) continue;
+                List<Dictionary<string, object>> related =
+                    FetchRelated(parentId, config, token, generation);
+                if (IsCancelled(generation)) return new TrackBatch();
+                if (related == null || related.Count == 0) continue;
+                Shuffle(related, session.Random);
+                for (int i = 0; i < related.Count && session.Candidates.Count < 100; i++)
+                    session.Candidates.Enqueue(related[i]);
+            }
+
+            if (batch.Tracks.Count == 0 && session.ResolvedCount == 0)
+            {
+                return ErrorBatch(ExampleText.Get(
+                    "SoundCloud: no playable progressive streams found.",
+                    "SoundCloud: не найдено воспроизводимых progressive-потоков."));
+            }
+            return batch;
         }
 
         private List<Dictionary<string, object>> ResolvePlaylist(
@@ -397,8 +448,7 @@ namespace SoundCloudExample
             return result;
         }
 
-        private string TryEnqueueTrack(
-            StationContext context,
+        private StationTrack TryResolveTrack(
             Dictionary<string, object> track,
             SoundCloudConfig config,
             string token,
@@ -422,9 +472,7 @@ namespace SoundCloudExample
             Dictionary<string, object> user = Json.GetObject(track, "user");
             string artist = user != null ? (Json.GetString(user, "username") ?? "") : "";
             long durationMs = Json.GetLong(track, "duration");
-            var stationTrack = new StationTrack(id, streamUrl, extension, title, artist, durationMs);
-            if (!context.Audio.EnqueueTrack(stationTrack)) return null;
-            return id;
+            return new StationTrack(id, streamUrl, extension, title, artist, durationMs);
         }
 
         private void ResolveStream(
