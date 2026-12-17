@@ -19,7 +19,7 @@ namespace SoundCloudExample
     /// </summary>
     internal sealed class SoundCloudStation : TrackListStation
     {
-        private sealed class Session
+        private sealed class StationSession
         {
             public int Generation;
             public bool PlaylistMode;
@@ -37,9 +37,8 @@ namespace SoundCloudExample
         private readonly StationDescriptor _descriptor;
         private readonly SoundCloudAuthManager _auth = new SoundCloudAuthManager();
         private readonly object _stateLock = new object();
-        private bool _running;
         private int _generation;
-        private Session _session;
+        private StationSession _session;
         private string _lastStatusText;
 
         internal event Action<string> StatusChanged;
@@ -117,13 +116,15 @@ namespace SoundCloudExample
 
             lock (_stateLock)
             {
-                _running = true;
-                _generation++;
-                _session = new Session
+                if (_session == null)
                 {
-                    Generation = _generation,
-                    PlaylistMode = !string.IsNullOrEmpty(config.PlaylistUrl)
-                };
+                    _generation++;
+                    _session = new StationSession
+                    {
+                        Generation = _generation,
+                        PlaylistMode = !string.IsNullOrEmpty(config.PlaylistUrl)
+                    };
+                }
             }
 
             context.SetStatus("buffering", "", "");
@@ -134,7 +135,6 @@ namespace SoundCloudExample
         {
             lock (_stateLock)
             {
-                _running = false;
                 _generation++;
                 _session = null;
             }
@@ -161,15 +161,8 @@ namespace SoundCloudExample
         {
             lock (_stateLock)
             {
-                return !_running || generation != _generation;
+                return generation != _generation;
             }
-        }
-
-        private static TrackBatch ErrorBatch(string message)
-        {
-            var batch = new TrackBatch();
-            batch.Error = message ?? "";
-            return batch;
         }
 
         public override TrackBatch FetchTracks(int maxTracks)
@@ -182,16 +175,19 @@ namespace SoundCloudExample
                     "SoundCloud не настроен: укажите ClientId и ClientSecret в SoundCloudConfig."));
             }
 
-            Session session;
+            StationSession session;
             lock (_stateLock)
             {
+                if (_session == null)
+                {
+                    _generation++;
+                    _session = new StationSession
+                    {
+                        Generation = _generation,
+                        PlaylistMode = !string.IsNullOrEmpty(config.PlaylistUrl)
+                    };
+                }
                 session = _session;
-            }
-            if (session == null)
-            {
-                return ErrorBatch(ExampleText.Get(
-                    "SoundCloud: not signed in.",
-                    "SoundCloud: вход не выполнен."));
             }
             int generation = session.Generation;
 
@@ -220,7 +216,7 @@ namespace SoundCloudExample
         }
 
         private TrackBatch FetchPlaylistBatch(
-            Session session,
+            StationSession session,
             SoundCloudConfig config,
             string token,
             int maxTracks)
@@ -270,7 +266,7 @@ namespace SoundCloudExample
         }
 
         private TrackBatch FetchInfiniteBatch(
-            Session session,
+            StationSession session,
             SoundCloudConfig config,
             string token,
             int maxTracks)

@@ -6,8 +6,8 @@
 
 Возможности:
 - **OAuth 2.1 Authorization Code + PKCE** вход в SoundCloud, автоматическое обновление single-use refresh-токенов, хранение токенов на диске.
-- **На базе `TrackListStation`**: станция только возвращает батчи до 5 треков; BetterRadio сам занимается URL-очередью, прогревом, пропуском и дозапросом треков.
-  - Если задан `PlaylistUrl` — весь плейлист/трек возвращается как ограниченный плейлист (`IsPlaylist` / `PlaylistComplete`): BetterRadio кэширует все треки в ОЗУ, перемешивает и зацикливает их без повторной загрузки.
+- **На базе `TrackListStation`**: станция только возвращает батчи до 5 треков; BetterRadio сам занимается URL-очередью, прогревом, пропуском, дозапросом треков, случайным включением/продолжением и единым списком очереди/истории в окне F8.
+  - Если задан `PlaylistUrl` — весь плейлист/трек возвращается как ограниченный плейлист (`IsPlaylist` / `PlaylistComplete`): BetterRadio кэширует в ОЗУ до 64 треков (до 16 МиБ на трек), перемешивает и зацикливает их без повторной загрузки.
   - Если `PlaylistUrl` пуст — берётся персональная лента `/stream` авторизованного аккаунта (fallback — публичные чарты SoundCloud), а при запросе ядра добавляются похожие треки через `/tracks/{id}/related` (BFS, перемешивание, `HashSet` против дублей).
 - **Весь HTTP — через `BetterRadio.Api.Http`**:
   - запросы, OAuth-обмен, refresh, SoundCloud API v2 и локальный OAuth callback-listener (`Http.WaitCallback`) идут через BetterRadio;
@@ -17,7 +17,7 @@
 
 ## Требования
 
-- Установленный **BetterRadio** 2.0.4+ (`BetterRadio.dll` в папке `Mods`) с `TrackListStation`, `BetterRadio.Api.Json`, `BetterRadio.Api.Http` и тиком всех зарегистрированных станций.
+- Установленный **BetterRadio** 2.1.0+ (`BetterRadio.dll` в папке `Mods`) с `TrackListStation`, `BetterRadio.Api.Json`, `BetterRadio.Api.Http` и тиком всех зарегистрированных станций.
 - MSCLoader 1.4.2, My Summer Car / My Winter Car.
 - Для сборки: Visual Studio / MSBuild и .NET Framework 3.5; пути к игре задаются в `Directory.Build.props` (скопируй `Directory.Build.props.example`).
 
@@ -48,7 +48,7 @@
   - `SoundCloudApi` — обёртка над `BetterRadio.Api.Http`.
 - `SoundCloudStation.cs`:
   - `TrackListStation`: id `soundcloud`, 90–92 МГц, `SNDCLD`, порядок 30;
-  - `FetchTracks(maxTracks)` выполняется в фоновом потоке BetterRadio: получает токен, resolve плейлиста или персональной ленты/чартов, резолвит progressive-транскодинги и stream URL, возвращает до 5 треков за батч;
+  - `FetchTracks(maxTracks)` может выполниться до `OnStart` при прогреве после загрузки мира, а затем в фоновом потоке BetterRadio: станция лениво создаёт/использует сессию, получает токен, resolve плейлиста или персональной ленты/чартов, резолвит progressive-транскодинги и stream URL, возвращает до 5 треков за батч;
   - режим ограниченного плейлиста (`PlaylistUrl` задан) выставляет `IsPlaylist = true` и `PlaylistComplete = true` в последнем батче, чтобы BetterRadio закэшировал, перемешал и зациклил плейлист;
   - режим ленты добирает рекомендации через BFS по `/tracks/{id}/related`, когда ядро запрашивает новые треки;
   - `Tick()` вызывается BetterRadio для всех станций на главном потоке — обновляет статус в настройках.
@@ -62,7 +62,7 @@
    <BetterRadioDll>$(GameModsDir)\BetterRadio.dll</BetterRadioDll>
    ```
    Пути также можно передать через `/p:GameManagedDir=...`, `/p:GameModsDir=...`, `/p:BetterRadioDll=...`.
-2. Установи `BetterRadio.dll` (версии 2.0.4+) в `Mods` игры.
+2. Установи `BetterRadio.dll` (версии 2.1.0+) в `Mods` игры.
 3. Собери:
    ```powershell
    msbuild SoundCloudExample.csproj /p:Configuration=Release
